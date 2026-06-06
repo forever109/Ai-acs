@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>lulu</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            color: #fff;
+            user-select: none;
+        }
+
+        #webcam {
+            position: absolute;
+            opacity: 0;
+            pointer-events: none;
+            width: 1px;
+            height: 1px;
+        }
+
+        #status {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            font-family: monospace;
+            color: #00ffcc;
+            font-size: 14px;
+            text-shadow: 0 0 5px rgba(0,255,210,0.5);
+            z-index: 10;
+            line-height: 1.5;
+        }
+
+        #menu {
+            position: absolute;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            gap: 10px;
+            background: rgba(255, 255, 255, 0.08);
+            padding: 8px 15px;
+            border-radius: 30px;
+            backdrop-filter: blur(15px);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            z-index: 10;
+        }
+
+        .btn {
+            background: transparent;
+            border: none;
+            color: rgba(255, 255, 255, 0.4);
+            padding: 8px 16px;
+            border-radius: 20px;
+            font-size: 11px;
+            font-weight: bold;
+            letter-spacing: 1px;
+            transition: all 0.2s ease;
+            text-transform: uppercase;
+        }
+
+        .btn.active {
+            background: #fff;
+            color: #000;
+            box-shadow: 0 0 20px rgba(255,255,255,0.6);
+        }
+    </style>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+<body>
+
+    <div id="status">Menginisialisasi Kamera...</div>
+    <video id="webcam" autoplay playsinline></video>
+
+    <div id="menu">
+        <button id="btn-flower" class="btn active">Saturnus</button>
+        <button id="btn-heart" class="btn">Heart</button>
+        <button id="btn-text" class="btn">LULU AENI</button>
+        <button id="btn-fireworks" class="btn">Fireworks</button>
+        <button id="btn-butterfly" class="btn">Butterfly</button>
+    </div>
+
+    <script>
+        // --- KONFIGURASI UTAMA ---
+        const particleCount = 25000; 
+        let scene, camera, renderer, particleSystem;
+        let positions, targetPositions, velocities;
+        
+        let targetHandX = 0, targetHandY = 0, targetHandZ = 0;
+        let handX = 0, handY = 0, handZ = 0;
+        
+        let isHandDetected = false;
+        let interactionStrength = 0.0;
+        let currentMode = "flower";
+
+        const statusEl = document.getElementById('status');
+        const videoElement = document.getElementById('webcam');
+        const buttons = {
+            flower: document.getElementById('btn-flower'),
+            heart: document.getElementById('btn-heart'),
+            text: document.getElementById('btn-text'),
+            fireworks: document.getElementById('btn-fireworks'),
+            butterfly: document.getElementById('btn-butterfly')
+        };
+
+        // --- MATRIKS DOT UNTUK TEKS "LULU AENI" ---
+        const fontGrid = {
+            'L': [[1,0,0,0,0],[1,0,0,0,0],[1,0,0,0,0],[1,0,0,0,0],[1,0,0,0,0],[1,0,0,0,0],[1,1,1,1,1]],
+            'U': [[1,0,0,0,1],[1,0,0,0,1],[1,0,0,0,1],[1,0,0,0,1],[1,0,0,0,1],[1,0,0,0,1],[0,1,1,1,0]],
+            'A': [[0,0,1,0,0],[0,1,0,1,0],[1,0,0,0,1],[1,1,1,1,1],[1,0,0,0,1],[1,0,0,0,1],[1,0,0,0,1]],
+            'E': [[1,1,1,1,1],[1,0,0,0,0],[1,0,0,0,0],[1,1,1,1,0],[1,0,0,0,0],[1,0,0,0,0],[1,1,1,1,1]],
+            'N': [[1,0,0,0,1],[1,1,0,0,1],[1,0,1,0,1],[1,0,0,1,1],[1,0,0,0,1],[1,0,0,0,1],[1,0,0,0,1]],
+            'I': [[1,1,1,1,1],[0,0,1,0,0],[0,0,1,0,0],[0,0,1,0,0],[0,0,1,0,0],[0,0,1,0,0],[1,1,1,1,1]],
+            ' ': [[0,0,0,0,0],[0,0,0,0,0],[0,0,0,0,0],[0,0,0,0,0],[0,0,0,0,0],[0,0,0,0,0],[0,0,0,0,0]]
+        };
+
+        function generateTextPoints(text) {
+            const points = [];
+            const charWidth = 6; 
+            const startX = -((text.length * charWidth) / 2);
+
+            for (let t = 0; t < text.length; t++) {
+                const char = text[t];
+                const matrix = fontGrid[char] || fontGrid[' '];
+                const xOffset = startX + (t * charWidth);
+
+                for (let row = 0; row < 7; row++) {
+                    for (let col = 0; col < 5; col++) {
+                        if (matrix[row][col] === 1) {
+                            for (let k = 0; k < 25; k++) { 
+                                points.push({
+                                    x: (xOffset + col) * 1.3 + (Math.random() - 0.5) * 0.3,
+                                    y: (3.5 - row) * 1.5 + (Math.random() - 0.5) * 0.3,
+                                    z: (Math.random() - 0.5) * 1.5
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            return points;
+        }
+
+        const textPointsArr = generateTextPoints("LULU AENI");
+
+        // --- TEKSTUR BOLA CAHAYA BULAT ---
+        function createGlowTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 32; canvas.height = 32;
+            const ctx = canvas.getContext('2d');
+            const gradient = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+            gradient.addColorStop(0, 'rgba(255, 255, 255, 1)');
+            gradient.addColorStop(0.2, 'rgba(255, 235, 190, 0.85)');
+            gradient.addColorStop(0.6, 'rgba(255, 170, 80, 0.15)');
+            gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, 32, 32);
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        // --- INISIALISASI THREE.JS ---
+        function initThree() {
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.z = 50;
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            document.body.appendChild(renderer.domElement);
+
+            const geometry = new THREE.BufferGeometry();
+            positions = new Float32Array(particleCount * 3);
+            targetPositions = new Float32Array(particleCount * 3);
+            velocities = new Float32Array(particleCount * 3);
+
+            for (let i = 0; i < particleCount * 3; i += 3) {
+                positions[i] = (Math.random() - 0.5) * 160;
+                positions[i+1] = (Math.random() - 0.5) * 160;
+                positions[i+2] = (Math.random() - 0.5) * 160;
+
+                velocities[i] = (Math.random() - 0.5) * 0.12;
+                velocities[i+1] = (Math.random() - 0.5) * 0.12;
+                velocities[i+2] = (Math.random() - 0.5) * 0.12;
+            }
+
+            switchMorphTarget("flower"); 
+            geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+
+            const material = new THREE.PointsMaterial({
+                color: 0xffe2b5,
+                size: 0.45, 
+                map: createGlowTexture(),
+                transparent: true,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false
+            });
+
+            particleSystem = new THREE.Points(geometry, material);
+            scene.add(particleSystem);
+
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        // --- GENERATOR FORMASI BENTUK BERONGGA ELEGAN ---
+        function switchMorphTarget(mode) {
+            if (currentMode === mode) return; 
+            
+            currentMode = mode;
+            Object.keys(buttons).forEach(key => {
+                if (key === mode) buttons[key].classList.add('active');
+                else buttons[key].classList.remove('active');
+            });
+
+            for (let i = 0; i < particleCount; i++) {
+                const i3 = i * 3;
+
+                if (mode === "flower") { 
+                    // --- SATURNUS BERONGGA (INTI TIDAK PADAT) ---
+                    if (i < particleCount * 0.35) {
+                        const u = Math.random(), v = Math.random();
+                        const theta = u * 2.0 * Math.PI, phi = Math.acos(2.0 * v - 1.0);
+                        const r = 6.5 + (Math.random() - 0.5) * 0.5; 
+                        targetPositions[i3] = r * Math.sin(phi) * Math.cos(theta);
+                        targetPositions[i3+1] = r * Math.sin(phi) * Math.sin(theta);
+                        targetPositions[i3+2] = r * Math.cos(phi);
+                    } else {
+                        const theta = Math.random() * Math.PI * 2;
+                        const r = 12.5 + Math.random() * 9.5; 
+                        targetPositions[i3] = r * Math.cos(theta);
+                        targetPositions[i3+1] = (Math.random() - 0.5) * 0.3; 
+                        targetPositions[i3+2] = r * Math.sin(theta);
+                    }
+                } 
+                else if (mode === "heart") {
+                    // --- LOVE SEMPURNA BERONGGA (TIDAK PADAT) ---
+                    const t = Math.random() * Math.PI * 2;
+                    const x = 16 * Math.pow(Math.sin(t), 3);
+                    const y = 13 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t);
+                    
+                    const borderSpread = 0.6;
+                    targetPositions[i3] = (x + (Math.random() - 0.5) * borderSpread) * 0.95;
+                    targetPositions[i3+1] = (y + (Math.random() - 0.5) * borderSpread) * 0.95;
+                    targetPositions[i3+2] = (Math.random() - 0.5) * 2.5; 
+                } 
+                else if (mode === "text") {
+                    // --- TULISAN LULU AENI ---
+                    if (i < textPointsArr.length) {
+                        const pt = textPointsArr[i];
+                        targetPositions[i3] = pt.x;
+                        targetPositions[i3+1] = pt.y;
+                        targetPositions[i3+2] = pt.z;
+                    } else {
+                        targetPositions[i3] = (Math.random() - 0.5) * 120;
+                        targetPositions[i3+1] = (Math.random() - 0.5) * 120;
+                        targetPositions[i3+2] = -40 - Math.random() * 20; 
+                    }
+                } 
+                else if (mode === "fireworks") {
+                    // --- LEDAKAN KEMBANG API ---
+                    const theta = Math.random() * Math.PI * 2;
+                    const phi = Math.acos((Math.random() * 2) - 1);
+                    const r = 18 + Math.random() * 10; 
+                    targetPositions[i3] = r * Math.sin(phi) * Math.cos(theta);
+                    targetPositions[i3+1] = r * Math.sin(phi) * Math.sin(theta);
+                    targetPositions[i3+2] = r * Math.cos(phi);
+                }
+                else if (mode === "butterfly") {
+                    // --- BENTUK KUPU-KUPU PARAMETRIK ---
+                    const t = Math.random() * Math.PI * 2;
+                    // Rumus kurva kupu-kupu (dikombinasikan dengan sedikit acakan sebaran agar bersayap indah)
+                    const rKurva = Math.exp(Math.cos(t)) - 2 * Math.cos(4 * t) + Math.pow(Math.sin(t / 12), 5);
+                    const r = rKurva * 4.5; // Faktor skala ukuran sayap
+                    
+                    const x = r * Math.sin(t);
+                    const y = r * Math.cos(t);
+                    
+                    targetPositions[i3] = x + (Math.random() - 0.5) * 0.5;
+                    targetPositions[i3+1] = y + (Math.random() - 0.5) * 0.5;
+                    // Memberikan sedikit lengkungan kedalaman pada sayap z (efek 3D)
+                    targetPositions[i3+2] = Math.abs(x) * 0.25 + (Math.random() - 0.5) * 1.5;
+                }
+            }
+        }
+
+        // --- TRACKING & IDENTIFIKASI GESTUR JARI SESUAI SPESIFIKASI ---
+        const hands = new Hands({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+        });
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.45,
+            minTrackingConfidence: 0.45
+        });
+
+        hands.onResults((results) => {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                isHandDetected = true;
+                const landmarks = results.multiHandLandmarks[0];
+                
+                targetHandX = (landmarks[9].x - 0.5) * -55; 
+                targetHandY = (landmarks[9].y - 0.5) * -35;
+                targetHandZ = (landmarks[9].z) * -40;
+
+                // Hitung status jari terbuka
+                let openFingers = 0;
+                if (landmarks[8].y < landmarks[6].y) openFingers++;  // Telunjuk
+                if (landmarks[12].y < landmarks[10].y) openFingers++; // Tengah
+                if (landmarks[16].y < landmarks[14].y) openFingers++; // Manis
+                if (landmarks[20].y < landmarks[18].y) openFingers++; // Kelingking
+                if (Math.abs(landmarks[4].x - landmarks[2].x) > 0.04) openFingers++; // Jempol
+
+                // Hitung jarak Euclidean ujung Jempol (4) ke ujung Telunjuk (8) untuk gestur Kupu-Kupu
+                const dx = landmarks[4].x - landmarks[8].x;
+                const dy = landmarks[4].y - landmarks[8].y;
+                const dz = landmarks[4].z - landmarks[8].z;
+                const distanceThumbIndex = Math.sqrt(dx*dx + dy*dy + dz*dz);
+
+                let detectedGesture = "";
+                
+                // Prioritas pertama: jika telunjuk bertemu jempol (Jarak sangat dekat, nilai ambang batas sekitar < 0.045)
+                if (distanceThumbIndex < 0.045) {
+                    switchMorphTarget("butterfly");
+                    detectedGesture = "Kupu-Kupu (Telunjuk Bertemu Jempol)";
+                } else {
+                    // Jika tidak bertemu, gunakan deteksi jumlah jari seperti biasa
+                    if (openFingers === 0) {
+                        switchMorphTarget("flower");
+                        detectedGesture = "Saturnus Berongga (Mengepal)";
+                    } else if (openFingers === 1 || openFingers === 2) {
+                        switchMorphTarget("heart");
+                        detectedGesture = "Love Sempurna (1 atau 2 Jari)";
+                    } else if (openFingers === 3 || openFingers === 4) {
+                        switchMorphTarget("text");
+                        detectedGesture = "Teks LULU AENI (3 atau 4 Jari)";
+                    } else if (openFingers === 5) {
+                        switchMorphTarget("fireworks");
+                        detectedGesture = "Fireworks (5 Jari)";
+                    }
+                }
+
+                statusEl.innerHTML = `Status: Terdeteksi<br>Jari Terbuka: ${openFingers}<br>Jarak Jempol-Telunjuk: ${distanceThumbIndex.toFixed(3)}<br>Bentuk: <b>${detectedGesture}</b>`;
+            } else {
+                isHandDetected = false;
+                statusEl.innerHTML = "Status: Mencari Tangan...<br>Arahkan jari Anda ke kamera.";
+            }
+        });
+
+        const cameraUtils = new Camera(videoElement, {
+            onFrame: async () => { await hands.send({ image: videoElement }); },
+            width: 640, height: 480
+        });
+        cameraUtils.start();
+
+        // --- ANIMASI LOOP ---
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const posAttr = particleSystem.geometry.attributes.position;
+            const pArray = posAttr.array;
+
+            if (isHandDetected) {
+                interactionStrength += (1.0 - interactionStrength) * 0.22;
+            } else {
+                interactionStrength += (0.0 - interactionStrength) * 0.06;
+            }
+
+            handX += (targetHandX - handX) * 0.35;
+            handY += (targetHandY - handY) * 0.35;
+            handZ += (targetHandZ - handZ) * 0.35;
+
+            // Kontrol rotasi otomatis agar bentuk 3D-nya dinamis
+            if (currentMode === "text") {
+                // Kunci rotasi pada mode teks agar nama "LULU AENI" tetap tegak menghadap depan dan terbaca jelas
+                particleSystem.rotation.y += (0.0 - particleSystem.rotation.y) * 0.1;
+                particleSystem.rotation.x += (0.0 - particleSystem.rotation.x) * 0.1;
+            } else {
+                particleSystem.rotation.y += 0.005;
+                particleSystem.rotation.x += 0.0005;
+            }
+
+            for (let i = 0; i < particleCount * 3; i += 3) {
+                pArray[i] += velocities[i];
+                pArray[i+1] += velocities[i+1];
+                pArray[i+2] += velocities[i+2];
+
+                if (Math.abs(pArray[i]) > 85) velocities[i] *= -1;
+                if (Math.abs(pArray[i+1]) > 85) velocities[i+1] *= -1;
+
+                if (interactionStrength > 0.01) {
+                    const targetX = targetPositions[i] + handX;
+                    const targetY = targetPositions[i+1] + handY;
+                    const targetZ = targetPositions[i+2] + handZ;
+
+                    pArray[i] += (targetX - pArray[i]) * 0.25 * interactionStrength;
+                    pArray[i+1] += (targetY - pArray[i+1]) * 0.25 * interactionStrength;
+                    pArray[i+2] += (targetZ - pArray[i+2]) * 0.25 * interactionStrength;
+                }
+            }
+
+            posAttr.needsUpdate = true;
+            renderer.render(scene, camera);
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        initThree();
+        animate();
+    </script>
+</body>
+</html>
